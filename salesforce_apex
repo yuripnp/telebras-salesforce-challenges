@@ -1,0 +1,49 @@
+// CaseRoutingTrigger.cls
+trigger CaseRoutingTrigger on Case (before insert, before update) {
+    for (Case c : Trigger.new) {
+        // PROBLEMA 1: SOQL dentro do loop
+        Account acc = [SELECT Id, Tipo_Plano__c, Regional__c 
+                       FROM Account 
+                       WHERE Id = :c.AccountId];
+        
+        if (acc.Tipo_Plano__c == 'Premium') {
+            c.OwnerId = [SELECT Id FROM Group 
+                         WHERE Name = 'Fila Premium'].Id;
+        } else {
+            c.OwnerId = [SELECT Id FROM Group 
+                         WHERE Name = 'Fila Padrão'].Id;
+        }
+    }
+}
+
+// CaseEscalationTrigger.cls
+trigger CaseEscalationTrigger on Case (before insert, before update) {
+    for (Case c : Trigger.new) {
+        // PROBLEMA 2: segundo SOQL no mesmo loop, segunda trigger
+        Account acc = [SELECT Id, Tipo_Plano__c, Score_Risco__c 
+                       FROM Account 
+                       WHERE Id = :c.AccountId];
+        
+        if (acc.Tipo_Plano__c == 'Premium' && acc.Score_Risco__c > 80) {
+            c.Priority = 'High';
+            c.Nivel_Escalonamento__c = 'Diretor';
+        }
+    }
+}
+
+// CaseBillingTrigger.cls  
+trigger CaseBillingTrigger on Case (after insert) {
+    for (Case c : Trigger.new) {
+        // PROBLEMA 3: callout síncrono dentro de trigger
+        Http h = new Http();
+        HttpRequest req = new HttpRequest();
+        req.setEndpoint('https://billing.telebras.com/fatura/' + c.AccountId);
+        req.setMethod('GET');
+        HttpResponse res = h.send(req); // ERRO: callout não permitido em trigger síncrona
+        
+        Case_Fatura__c cf = new Case_Fatura__c();
+        cf.Case__c = c.Id;
+        cf.Valor_Fatura__c = Decimal.valueOf(res.getBody());
+        insert cf; // PROBLEMA 4: DML dentro de loop
+    }
+}
